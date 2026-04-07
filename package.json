@@ -1,0 +1,14 @@
+{
+  "name": "ebookstore",
+  "version": "1.0.0",
+  "description": "EbookStore - Tailwind CSS built locally",
+  "scripts": {
+    "build": "tailwindcss -i assets/css/tailwind.css -o assets/css/tailwind.min.css --minify",
+    "watch": "tailwindcss -i assets/css/tailwind.css -o assets/css/tailwind.min.css --watch",
+    "build:dev": "tailwindcss -i assets/css/tailwind.css -o assets/css/tailwind.min.css"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.2.2",
+    "tailwindcss": "^4.2.2"
+  }
+}
