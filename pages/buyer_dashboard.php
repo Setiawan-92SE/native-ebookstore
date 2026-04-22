@@ -7,8 +7,17 @@ requireRole('buyer', 'login.php');
 $user = getUser();
 
 if (isset($_POST['ajax_buyer'])) {
-    header('Content-Type: application/json');
+    ob_clean();
+    header('Content-Type: application/json; charset=utf-8');
     $type = $_POST['type'] ?? '';
+    $buyerId = intval($user['id']);
+    
+    if ($buyerId <= 0) {
+        echo json_encode(['success' => false, 'message' => 'User tidaklogin. Login dulu.']);
+        exit;
+    }
+    
+    error_log("ajax_buyer type: $type, buyerId: $buyerId");
     
     if ($type === 'orders') {
         $result = $db->query("SELECT o.*, b.title, b.author, b.cover_color, b.seller_id, u.name as seller_name 
@@ -47,27 +56,30 @@ if (isset($_POST['ajax_buyer'])) {
         $orderId = intval($_POST['order_id'] ?? 0);
         $rating = intval($_POST['rating'] ?? 0);
         $comment = trim($_POST['comment'] ?? '');
+        $buyerId = intval($user['id']);
         
         if ($sellerId > 0 && $rating >= 1 && $rating <= 5) {
-            $checkStmt = $db->prepare("SELECT id FROM seller_ratings WHERE buyer_id = ? AND seller_id = ? AND order_id = ?");
-            $checkStmt->bind_param("iii", $user['id'], $sellerId, $orderId);
-            $checkStmt->execute();
-            $checkResult = $checkStmt->get_result();
+            $check = $db->query("SELECT id FROM seller_ratings WHERE buyer_id = $buyerId AND seller_id = $sellerId AND order_id = $orderId");
             
-            if ($checkResult->fetch_assoc()) {
-                $stmt = $db->prepare("UPDATE seller_ratings SET rating = ?, comment = ? WHERE buyer_id = ? AND seller_id = ? AND order_id = ?");
-                $stmt->bind_param("isiis", $rating, $comment, $user['id'], $sellerId, $orderId);
+            if ($check && $check->num_rows > 0) {
+                $sql = "UPDATE seller_ratings SET rating = $rating, comment = '$comment' WHERE buyer_id = $buyerId AND seller_id = $sellerId AND order_id = $orderId";
             } else {
-                $stmt = $db->prepare("INSERT INTO seller_ratings (seller_id, buyer_id, order_id, rating, comment) VALUES (?, ?, ?, ?, ?)");
-                $stmt->bind_param("iiiis", $sellerId, $user['id'], $orderId, $rating, $comment);
+                $sql = "INSERT INTO seller_ratings (seller_id, buyer_id, order_id, rating, comment) VALUES ($sellerId, $buyerId, $orderId, $rating, '$comment')";
             }
             
-            if ($stmt->execute()) {
-                echo json_encode(['success' => true, 'message' => 'Rating berhasil dikirim! Terima kasih atas review Anda.']);
+            error_log("Rating SQL: $sql");
+            $result = $db->query($sql);
+            
+            if ($result) {
+                $output = ['success' => true, 'message' => 'Rating berhasil dikirim! Terima kasih atas review Anda.'];
+                error_log("Rating success, outputting: " . json_encode($output));
+                echo json_encode($output);
             } else {
-                echo json_encode(['success' => false, 'message' => 'Gagal mengirim rating.']);
+                error_log("Rating error: " . $db->error);
+                echo json_encode(['success' => false, 'message' => 'Gagal: ' . $db->error]);
             }
         } else {
+            error_log("Invalid data: sellerId=$sellerId, rating=$rating");
             echo json_encode(['success' => false, 'message' => 'Data tidak valid.']);
         }
         exit;
@@ -82,12 +94,10 @@ if (isset($_POST['ajax_buyer'])) {
         
         $orderId = intval($_POST['order_id'] ?? 0);
         $sellerId = intval($_POST['seller_id'] ?? 0);
+        $buyerId = intval($user['id']);
         
-        $stmt = $db->prepare("SELECT * FROM seller_ratings WHERE buyer_id = ? AND seller_id = ? AND order_id = ?");
-        $stmt->bind_param("iii", $user['id'], $sellerId, $orderId);
-        $stmt->execute();
-        $result = $stmt->get_result();
-        $rating = $result->fetch_assoc();
+        $result = $db->query("SELECT * FROM seller_ratings WHERE buyer_id = $buyerId AND seller_id = $sellerId AND order_id = $orderId");
+        $rating = $result ? $result->fetch_assoc() : null;
         
         echo json_encode(['success' => true, 'rated' => $rating ? true : false, 'rating' => $rating]);
         exit;
@@ -191,6 +201,22 @@ sort($categories);
             <h2 class="font-['Playfair_Display'] text-2xl font-bold">Riwayat <em class="italic">Pesanan</em></h2>
             <a href="catalog.php" class="text-[#c8a96e] text-sm hover:underline">+ Beli Buku</a>
           </div>
+          
+          <div class="flex gap-3 mb-4">
+            <div class="relative flex-1">
+              <input type="text" id="orderSearch" placeholder="Cari pesanan..." class="form-input w-full pl-4 pr-8 py-2.5 rounded-xl text-sm outline-none" oninput="filterOrders()"/>
+              <svg xmlns="http://www.w3.org/2000/svg" class="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a09880]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            </div>
+            <select id="orderStatusFilter" class="form-input px-3 py-2.5 rounded-xl text-sm outline-none" onchange="filterOrders()">
+              <option value="">Semua Status</option>
+              <option value="pending">Pending</option>
+              <option value="processing">Diproses</option>
+              <option value="completed">Selesai</option>
+              <option value="cancelled">Dibatalkan</option>
+            </select>
+          </div>
+          <div id="ordersCount" class="text-xs text-[#a09880] mb-3"><?= count($myOrders) ?> pesanan</div>
+          
           <div id="ordersContainer">
             <?php if(empty($myOrders)): ?>
             <div class="text-center py-12">
@@ -206,7 +232,7 @@ sort($categories);
                 $sellerResult = $db->query("SELECT u.name as seller_name FROM books b JOIN users u ON b.seller_id = u.id WHERE b.id = {$order['book_id']}");
                 $seller = $sellerResult ? $sellerResult->fetch_assoc() : null;
               ?>
-              <div class="order-card flex items-center gap-4 p-4 rounded-xl" data-order-id="<?= $order['id'] ?>">
+              <div class="order-card flex items-center gap-4 p-4 rounded-xl" data-order-id="<?= $order['id'] ?>" data-title="<?= strtolower(htmlspecialchars($order['title'])) ?>" data-status="<?= $order['status'] ?>">
                 <div class="w-14 h-20 rounded-xl overflow-hidden shrink-0" style="background: <?= $order['cover_color'] ?>">
                   <div class="w-full h-full flex items-end p-1.5">
                     <div class="text-white text-[8px] font-bold leading-tight line-clamp-3"><?= htmlspecialchars($order['title']) ?></div>
@@ -339,9 +365,33 @@ function escapeHtml(text) {
 function showToast(message, type) {
   const toast = document.createElement('div');
   toast.className = `fixed bottom-4 right-4 px-6 py-3 rounded-xl text-sm font-semibold z-[300] ${type === 'success' ? 'bg-green-500/90 text-white' : 'bg-red-500/90 text-white'}`;
-  toast.textContent = (type === 'success' ? '✅' : '⚠️') + ' ' + message;
+  toast.textContent = (type === 'success' ? '✓ ' : '⚠️ ') + message;
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 3000);
+}
+
+function filterOrders() {
+  const search = document.getElementById('orderSearch').value.toLowerCase();
+  const status = document.getElementById('orderStatusFilter').value;
+  const items = document.querySelectorAll('.order-card');
+  let visible = 0;
+  
+  items.forEach(item => {
+    const title = item.dataset.title;
+    const itemStatus = item.dataset.status;
+    
+    const matchSearch = !search || title.includes(search);
+    const matchStatus = !status || itemStatus === status;
+    
+    if (matchSearch && matchStatus) {
+      item.style.display = 'flex';
+      visible++;
+    } else {
+      item.style.display = 'none';
+    }
+  });
+  
+  document.getElementById('ordersCount').textContent = visible + ' pesanan';
 }
 
 let selectedRating = 0;
@@ -487,15 +537,16 @@ document.getElementById('ratingForm').addEventListener('submit', function(e) {
   })
   .then(res => res.json())
   .then(data => {
+    console.log('Rating response:', data);
     if (data.success) {
       showToast(data.message, 'success');
       closeRatingModal();
       fetchOrders();
     } else {
-      showToast(data.message, 'error');
+      showToast(data.message || 'Gagal', 'error');
     }
   })
-  .catch(err => { console.error(err); showToast('Terjadi kesalahan', 'error'); });
+  .catch(err => { console.error(err); showToast('Terjadi kesalahan: ' + err.message, 'error'); });
 });
 
 setInterval(fetchOrders, 30000);

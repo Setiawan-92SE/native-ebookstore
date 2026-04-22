@@ -6,6 +6,9 @@ requireRole('seller', 'login.php');
 
 $user = getUser();
 
+$message = '';
+$error = '';
+
 $books = [];
 $result = $db->query("SELECT * FROM books ORDER BY id ASC");
 if ($result) {
@@ -140,9 +143,12 @@ if ($catResult) {
     }
 }
 
-$message = $_SESSION['seller_message'] ?? '';
-$error = $_SESSION['seller_error'] ?? '';
-unset($_SESSION['seller_message'], $_SESSION['seller_error']);
+if (isset($_SESSION['seller_message'])) {
+      $message = $_SESSION['seller_message'];
+      unset($_SESSION['seller_message']);
+    }
+    $error = $_SESSION['seller_error'] ?? '';
+    unset($_SESSION['seller_error']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   if (isset($_POST['add_book'])) {
@@ -187,23 +193,102 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
     $cover_color = $coverColors[array_rand($coverColors)];
     
-    $stmt = $db->prepare("INSERT INTO books (title, author, category, price, cover_color, seller_id, description, pages, publisher, year, stock) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param("sssisssisis", $title, $author, $category, $price, $cover_color, $user['id'], $bookDescription, $pages, $publisher, $year, $stock);
+    $titleEsc = $db->real_escape_string($title);
+    $authorEsc = $db->real_escape_string($author);
+    $catEsc = $db->real_escape_string($category);
+    $descEsc = $db->real_escape_string($bookDescription);
+    $pubEsc = $db->real_escape_string($publisher);
+    $coverEsc = $db->real_escape_string($cover_color);
+    $sellerId = intval($user['id']);
     
-    if ($stmt->execute()) {
+    $sql = "INSERT INTO books (title, author, category, price, cover_color, seller_id, description, pages, publisher, year, stock) VALUES ('$titleEsc', '$authorEsc', '$catEsc', $price, '$coverEsc', $sellerId, '$descEsc', $pages, '$pubEsc', $year, $stock)";
+    
+    if ($db->query($sql)) {
+      $books = [];
+      $result = $db->query("SELECT * FROM books ORDER BY id ASC");
+      if ($result) {
+          while ($row = $result->fetch_assoc()) {
+              $books[] = $row;
+          }
+      }
       $message = 'Buku baru "' . htmlspecialchars($title) . '" berhasil ditambahkan!';
     } else {
-      $error = 'Gagal menambahkan buku. Silakan coba lagi.';
+      $error = 'Gagal menambahkan buku. Error: ' . $db->error;
     }
   }
+  $myBooks = array_filter($books, fn($b) => $b['seller_id'] == $user['id']);
   
   if (isset($_POST['remove_book'])) {
     $bookId = intval($_POST['remove_book']);
-    $stmt = $db->prepare("DELETE FROM books WHERE id = ? AND seller_id = ?");
-    $stmt->bind_param("ii", $bookId, $user['id']);
-    $stmt->execute();
-    $message = 'Buku berhasil dihapus!';
+    $sellerId = intval($user['id']);
+    $sql = "DELETE FROM books WHERE id = $bookId AND seller_id = $sellerId";
+    if ($db->query($sql)) {
+      $books = [];
+      $result = $db->query("SELECT * FROM books ORDER BY id ASC");
+      if ($result) {
+          while ($row = $result->fetch_assoc()) {
+              $books[] = $row;
+          }
+      }
+      $message = 'Buku berhasil dihapus!';
+    } else {
+      $error = 'Gagal menghapus buku. Error: ' . $db->error;
+    }
   }
+  $myBooks = array_filter($books, fn($b) => $b['seller_id'] == $user['id']);
+  
+  if (isset($_POST['update_book'])) {
+    $bookId = intval($_POST['book_id']);
+    $title = trim($_POST['title'] ?? '');
+    $author = trim($_POST['author'] ?? '');
+    $category = $_POST['category'] ?? 'Novel';
+    $newCategory = trim($_POST['new_category'] ?? '');
+    
+    if ($newCategory) {
+        $checkStmt = $db->prepare("SELECT id FROM categories WHERE name = ?");
+        $checkStmt->bind_param("s", $newCategory);
+        $checkStmt->execute();
+        $checkResult = $checkStmt->get_result();
+        if (!$checkResult->fetch_assoc()) {
+            $insertCat = $db->prepare("INSERT INTO categories (name) VALUES (?)");
+            $insertCat->bind_param("s", $newCategory);
+            $insertCat->execute();
+        }
+        $category = $newCategory;
+    }
+    
+    $price = intval($_POST['price'] ?? 0);
+    $pages = intval($_POST['pages'] ?? 0);
+    $publisher = trim($_POST['publisher'] ?? '');
+    $year = intval($_POST['year'] ?? date('Y'));
+    $description = trim($_POST['description'] ?? '');
+    $stock = intval($_POST['stock'] ?? 0);
+    
+    $bookId = intval($_POST['book_id']);
+    $sellerId = intval($user['id']);
+    
+    $titleEsc = $db->real_escape_string($title);
+    $authorEsc = $db->real_escape_string($author);
+    $catEsc = $db->real_escape_string($category);
+    $descEsc = $db->real_escape_string($description);
+    $pubEsc = $db->real_escape_string($publisher);
+    
+    $sql = "UPDATE books SET title='$titleEsc', author='$authorEsc', category='$catEsc', price=$price, description='$descEsc', pages=$pages, publisher='$pubEsc', year=$year, stock=$stock WHERE id=$bookId AND seller_id=$sellerId";
+    
+    if ($db->query($sql)) {
+      $books = [];
+      $result = $db->query("SELECT * FROM books ORDER BY id ASC");
+      if ($result) {
+          while ($row = $result->fetch_assoc()) {
+              $books[] = $row;
+          }
+      }
+      $message = 'Buku "' . htmlspecialchars($title) . '" berhasil diperbarui!';
+    } else {
+      $error = 'Gagal memperbarui buku. Silakan coba lagi.';
+    }
+  }
+  $myBooks = array_filter($books, fn($b) => $b['seller_id'] == $user['id']);
   
   if (isset($_POST['update_order_ajax'])) {
     header('Content-Type: application/json');
@@ -401,15 +486,35 @@ $myOrders = $orders;
             <h2 class="font-['Playfair_Display'] text-2xl font-bold">Buku <em class="italic">Saya</em></h2>
             <button onclick="toggleAddBook()" class="text-[#c8a96e] text-sm hover:underline">+ Tambah Baru</button>
           </div>
+          
+          <div class="flex gap-3 mb-4">
+            <div class="relative flex-1">
+              <input type="text" id="bookSearch" placeholder="Cari buku..." class="form-input w-full pl-4 pr-8 py-2.5 rounded-xl text-sm outline-none" oninput="filterBooks()"/>
+              <svg xmlns="http://www.w3.org/2000/svg" class="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#a09880]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            </div>
+            <select id="bookCategoryFilter" class="form-input px-3 py-2.5 rounded-xl text-sm outline-none" onchange="filterBooks()">
+              <option value="">Semua Kategori</option>
+              <?php foreach($categories as $cat): ?>
+              <option value="<?= $cat ?>"><?= $cat ?></option>
+              <?php endforeach; ?>
+            </select>
+            <select id="bookStatusFilter" class="form-input px-3 py-2.5 rounded-xl text-sm outline-none" onchange="filterBooks()">
+              <option value="">Semua Status</option>
+              <option value="active">Aktif</option>
+              <option value="out_of_stock">Stok Habis</option>
+            </select>
+          </div>
+          <div id="booksCount" class="text-xs text-[#a09880] mb-3"><?= count($myBooks) ?> buku</div>
+          
           <?php if(empty($myBooks)): ?>
           <div class="text-center py-12 text-[#a09880]">
             <div class="text-4xl mb-3">📦</div>
             <p>Belum ada buku. Tambahkan buku pertama Anda!</p>
           </div>
           <?php else: ?>
-          <div class="space-y-4">
+          <div id="booksList" class="space-y-4">
             <?php foreach($myBooks as $book): ?>
-            <div class="flex items-center gap-4 p-4 rounded-xl bg-white/2 hover:bg-white/4 transition-all">
+            <div class="book-item flex items-center gap-4 p-4 rounded-xl bg-white/2 hover:bg-white/4 transition-all" data-title="<?= strtolower(htmlspecialchars($book['title'])) ?>" data-category="<?= htmlspecialchars($book['category']) ?>" data-stock="<?= $book['stock'] > 0 ? 'active' : 'out_of_stock' ?>">
               <div class="w-14 h-20 rounded-xl overflow-hidden shrink-0" style="background: <?= $book['cover_color'] ?>">
                 <div class="w-full h-full flex items-end p-1.5">
                   <div class="text-white text-[8px] font-bold leading-tight line-clamp-3"><?= htmlspecialchars($book['title']) ?></div>
@@ -646,6 +751,68 @@ $myOrders = $orders;
       <div class="flex gap-3">
         <button type="submit" name="add_book" class="btn-primary flex-1 py-3.5 rounded-xl font-semibold text-sm">Tambah Buku</button>
         <button type="button" onclick="toggleAddBook()" class="btn-secondary px-6 py-3.5 rounded-xl font-semibold text-sm">Batal</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Edit Book Modal -->
+<div id="editBookModal" class="modal-overlay fixed inset-0 z-[200] hidden items-center justify-center">
+  <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" onclick="closeEditBookModal()"></div>
+  <div class="relative modal-card w-full max-w-lg mx-6 p-8 rounded-3xl max-h-[90vh] overflow-y-auto">
+    <h3 class="font-['Playfair_Display'] text-3xl font-bold mb-6">Edit <em class="italic">Buku</em></h3>
+    <form method="POST" id="editBookForm">
+      <input type="hidden" name="book_id" id="editBookId"/>
+      <div class="grid grid-cols-2 gap-4 mb-4">
+        <div class="col-span-2">
+          <label class="form-label">Judul Buku</label>
+          <input type="text" name="title" id="editTitle" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="Judul buku..."/>
+        </div>
+        <div>
+          <label class="form-label">Penulis</label>
+          <input type="text" name="author" id="editAuthor" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="Nama penulis"/>
+        </div>
+        <div>
+          <label class="form-label">Kategori</label>
+          <select name="category" id="editCategorySelect" onchange="toggleEditNewCategory()" class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5">
+            <option value="">-- Pilih Kategori --</option>
+            <?php foreach($categories as $cat): ?>
+            <option value="<?= $cat ?>"><?= $cat ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="col-span-2" id="editNewCategoryWrapper" style="display: none;">
+          <label class="form-label">Kategori Baru</label>
+          <input type="text" name="new_category" id="editNewCategoryInput" class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="Masukkan nama kategori baru..."/>
+        </div>
+        <div>
+          <label class="form-label">Harga (Rp)</label>
+          <input type="number" name="price" id="editPrice" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="75000"/>
+        </div>
+        <div>
+          <label class="form-label">Jumlah Halaman</label>
+          <input type="number" name="pages" id="editPages" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="200"/>
+        </div>
+        <div>
+          <label class="form-label">Penerbit</label>
+          <input type="text" name="publisher" id="editPublisher" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="Nama penerbit"/>
+        </div>
+        <div>
+          <label class="form-label">Tahun Terbit</label>
+          <input type="number" name="year" id="editYear" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="2024"/>
+        </div>
+        <div class="col-span-2">
+          <label class="form-label">Deskripsi</label>
+          <textarea name="description" id="editDescription" rows="3" class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5 resize-none" placeholder="Deskripsi singkat buku..."></textarea>
+        </div>
+        <div>
+          <label class="form-label">Stok</label>
+          <input type="number" name="stock" id="editStock" required class="form-input w-full px-4 py-3 rounded-xl text-sm outline-none mt-1.5" placeholder="50"/>
+        </div>
+      </div>
+      <div class="flex gap-3">
+        <button type="submit" name="update_book" class="btn-primary flex-1 py-3.5 rounded-xl font-semibold text-sm">Simpan Perubahan</button>
+        <button type="button" onclick="closeEditBookModal()" class="btn-secondary px-6 py-3.5 rounded-xl font-semibold text-sm">Batal</button>
       </div>
     </form>
   </div>
@@ -938,7 +1105,75 @@ document.getElementById('resetFilterLink').addEventListener('click', function(e)
 });
 
 function editBook(id) {
-  alert('Edit buku ID: ' + id + ' (Fitur akan segera hadir)');
+  fetch('../api/books.php?id=' + id)
+    .then(res => res.json())
+    .then(response => {
+      if (response.status === 'success' && response.data) {
+        const book = response.data;
+        document.getElementById('editBookId').value = book.id;
+        document.getElementById('editTitle').value = book.title || '';
+        document.getElementById('editAuthor').value = book.author || '';
+        document.getElementById('editCategorySelect').value = book.category || '';
+        document.getElementById('editPrice').value = book.price || '';
+        document.getElementById('editPages').value = book.pages || '';
+        document.getElementById('editPublisher').value = book.publisher || '';
+        document.getElementById('editYear').value = book.year || '';
+        document.getElementById('editDescription').value = book.description || '';
+        document.getElementById('editStock').value = book.stock || '';
+        
+        document.getElementById('editNewCategoryWrapper').style.display = 'none';
+        document.getElementById('editBookModal').classList.remove('hidden');
+        document.getElementById('editBookModal').classList.add('flex');
+      } else {
+        alert('Buku tidak ditemukan');
+      }
+    })
+    .catch(err => {
+      console.error(err);
+      alert('Gagal memuat data buku');
+    });
+}
+
+function closeEditBookModal() {
+  document.getElementById('editBookModal').classList.add('hidden');
+  document.getElementById('editBookModal').classList.remove('flex');
+}
+
+function toggleEditNewCategory() {
+  const select = document.getElementById('editCategorySelect');
+  const wrapper = document.getElementById('editNewCategoryWrapper');
+  if (select.value === '') {
+    wrapper.style.display = 'block';
+  } else {
+    wrapper.style.display = 'none';
+  }
+}
+
+function filterBooks() {
+  const search = document.getElementById('bookSearch').value.toLowerCase();
+  const category = document.getElementById('bookCategoryFilter').value;
+  const status = document.getElementById('bookStatusFilter').value;
+  const items = document.querySelectorAll('.book-item');
+  let visible = 0;
+  
+  items.forEach(item => {
+    const title = item.dataset.title;
+    const itemCategory = item.dataset.category;
+    const itemStatus = item.dataset.stock;
+    
+    const matchSearch = !search || title.includes(search);
+    const matchCategory = !category || itemCategory === category;
+    const matchStatus = !status || itemStatus === status;
+    
+    if (matchSearch && matchCategory && matchStatus) {
+      item.style.display = 'flex';
+      visible++;
+    } else {
+      item.style.display = 'none';
+    }
+  });
+  
+  document.getElementById('booksCount').textContent = visible + ' buku';
 }
 </script>
 <script src="../assets/js/main.js"></script>

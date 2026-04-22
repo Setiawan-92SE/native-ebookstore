@@ -16,6 +16,8 @@ if (isset($_POST['ajax_profile'])) {
     header('Content-Type: application/json');
     $type = $_POST['type'] ?? '';
     
+    $debug = ['received_type' => $type, 'post_keys' => array_keys($_POST)];
+    
     if ($type === 'get_profile') {
         $profile = null;
         $tableExists = $db->query("SHOW TABLES LIKE 'user_profiles'")->num_rows > 0;
@@ -36,61 +38,43 @@ if (isset($_POST['ajax_profile'])) {
     }
     
     if ($type === 'update_profile') {
-        $tableExists = $db->query("SHOW TABLES LIKE 'user_profiles'")->num_rows > 0;
-        if (!$tableExists) {
-            echo json_encode(['success' => false, 'message' => 'Fitur profil belum tersedia.']);
-            exit;
-        }
+        $phone = $_POST['phone'] ?? '';
+        $address = $_POST['address'] ?? '';
+        $city = $_POST['city'] ?? '';
+        $province = $_POST['province'] ?? '';
+        $postalCode = $_POST['postal_code'] ?? '';
         
-        $phone = trim($_POST['phone'] ?? '');
-        $address = trim($_POST['address'] ?? '');
-        $city = trim($_POST['city'] ?? '');
-        $province = trim($_POST['province'] ?? '');
-        $postalCode = trim($_POST['postal_code'] ?? '');
-        $dateOfBirth = $_POST['date_of_birth'] ?: null;
-        $gender = $_POST['gender'] ?? null;
-        $instagram = trim($_POST['instagram'] ?? '');
-        $twitter = trim($_POST['twitter'] ?? '');
-        $website = trim($_POST['website'] ?? '');
+        // Check existing
+        $check = $db->query("SELECT id FROM user_profiles WHERE user_id = $userId");
         
-        $socialMedia = json_encode([
-            'instagram' => $instagram,
-            'twitter' => $twitter,
-            'website' => $website
-        ]);
-        
-        $stmt = $db->prepare("SELECT id FROM user_profiles WHERE user_id = ?");
-        $stmt->bind_param("i", $userId);
-        $stmt->execute();
-        $result = $stmt->get_result();
-        
-        if ($result->fetch_assoc()) {
-            $stmt = $db->prepare("UPDATE user_profiles SET phone=?, address=?, city=?, province=?, postal_code=?, date_of_birth=?, gender=?, social_media=? WHERE user_id=?");
-            $stmt->bind_param("sssssssss", $phone, $address, $city, $province, $postalCode, $dateOfBirth, $gender, $socialMedia, $userId);
+        if ($check && $check->num_rows > 0) {
+            // Update
+            $sql = "UPDATE user_profiles SET phone='$phone', address='$address', city='$city', province='$province', postal_code='$postalCode' WHERE user_id=$userId";
+            $result = $db->query($sql);
         } else {
-            $stmt = $db->prepare("INSERT INTO user_profiles (user_id, phone, address, city, province, postal_code, date_of_birth, gender, social_media) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            $stmt->bind_param("issssssss", $userId, $phone, $address, $city, $province, $postalCode, $dateOfBirth, $gender, $socialMedia);
+            // Insert
+            $sql = "INSERT INTO user_profiles (user_id, phone, address, city, province, postal_code) VALUES ($userId, '$phone', '$address', '$city', '$province', '$postalCode')";
+            $result = $db->query($sql);
         }
         
-        if ($stmt->execute()) {
+        if ($result) {
             echo json_encode(['success' => true, 'message' => 'Profil berhasil diperbarui!']);
         } else {
-            echo json_encode(['success' => false, 'message' => 'Gagal memperbarui profil.']);
+            echo json_encode(['success' => false, 'message' => 'Gagal: ' . $db->error]);
         }
-        exit;
+exit;
     }
     
     if ($type === 'update_user') {
         $name = trim($_POST['name'] ?? '');
         
-        $stmt = $db->prepare("UPDATE users SET name = ? WHERE id = ?");
-        $stmt->bind_param("si", $name, $userId);
+        $result = $db->query("UPDATE users SET name = '$name' WHERE id = $userId");
         
-        if ($stmt->execute()) {
+        if ($result) {
             $_SESSION['user']['name'] = $name;
             echo json_encode(['success' => true, 'message' => 'Nama berhasil diperbarui!']);
         } else {
-            echo json_encode(['success' => false, 'message' => 'Gagal memperbarui nama.']);
+            echo json_encode(['success' => false, 'message' => 'Gagal: ' . $db->error]);
         }
         exit;
     }
@@ -99,15 +83,14 @@ if (isset($_POST['ajax_profile'])) {
         $storeName = trim($_POST['store_name'] ?? '');
         $bio = trim($_POST['bio'] ?? '');
         
-        $stmt = $db->prepare("UPDATE users SET store_name = ?, bio = ? WHERE id = ?");
-        $stmt->bind_param("ssi", $storeName, $bio, $userId);
+        $result = $db->query("UPDATE users SET store_name = '$storeName', bio = '$bio' WHERE id = $userId");
         
-        if ($stmt->execute()) {
+        if ($result) {
             $_SESSION['user']['store_name'] = $storeName;
             $_SESSION['user']['bio'] = $bio;
             echo json_encode(['success' => true, 'message' => 'Info toko berhasil diperbarui!']);
         } else {
-            echo json_encode(['success' => false, 'message' => 'Gagal memperbarui info toko.']);
+            echo json_encode(['success' => false, 'message' => 'Gagal: ' . $db->error]);
         }
         exit;
     }
@@ -138,9 +121,11 @@ if (isset($_POST['ajax_profile'])) {
         exit;
     }
     
-    echo json_encode(['success' => false, 'message' => 'Unknown action']);
+    echo json_encode(['success' => false, 'message' => 'Unknown type: ' . $type]);
     exit;
 }
+
+$profile = null;
 
 $profile = null;
 $tableExists = $db->query("SHOW TABLES LIKE 'user_profiles'")->num_rows > 0;
@@ -456,6 +441,12 @@ document.getElementById('profileForm').addEventListener('submit', function(e) {
   formData.append('twitter', document.getElementById('inputTwitter').value);
   formData.append('website', document.getElementById('inputWebsite').value);
   
+  console.log('Submitting profile:', {
+    name: document.getElementById('inputName').value,
+    phone: document.getElementById('inputPhone').value,
+    city: document.getElementById('inputCity').value
+  });
+  
   fetch(window.location.pathname.split('/').pop(), {
     method: 'POST',
     body: formData
@@ -483,6 +474,8 @@ document.getElementById('storeForm')?.addEventListener('submit', function(e) {
   formData.append('type', 'update_seller');
   formData.append('store_name', document.getElementById('inputStoreName').value);
   formData.append('bio', document.getElementById('inputBio').value);
+  
+  console.log('Sending:', Object.fromEntries(formData));
   
   fetch(window.location.pathname.split('/').pop(), {
     method: 'POST',

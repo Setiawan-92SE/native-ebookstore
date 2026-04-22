@@ -18,7 +18,9 @@ $prefix = $isRoot ? '' : '../';
     <!-- Desktop Nav -->
     <div class="hidden md:flex items-center gap-8">
       <a href="<?= $prefix ?>index.php" class="nav-link text-sm text-[#a09880] hover:text-[#e8e0d0] transition-colors">Beranda</a>
+      <?php if(!$user || $user['role'] === 'buyer'): ?>
       <a href="<?= $prefix ?>pages/catalog.php" class="nav-link text-sm text-[#a09880] hover:text-[#e8e0d0] transition-colors">Katalog</a>
+      <?php endif; ?>
       <?php if($user && $user['role'] === 'seller'): ?>
       <a href="<?= $prefix ?>pages/seller_dashboard.php" class="nav-link text-sm text-[#a09880] hover:text-[#e8e0d0] transition-colors">Dashboard Seller</a>
       <?php elseif($user && $user['role'] === 'admin'): ?>
@@ -35,13 +37,15 @@ $prefix = $isRoot ? '' : '../';
         <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
       </button>
 
-      <!-- Cart -->
+      <!-- Cart (only for buyers) -->
+      <?php if(!$user || $user['role'] === 'buyer'): ?>
       <a href="<?= $prefix ?>pages/cart.php" class="nav-icon-btn relative w-9 h-9 rounded-full flex items-center justify-center text-[#a09880] hover:text-white transition-colors">
         <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
         <?php if($cartCount > 0): ?>
         <span class="cart-badge absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#c8a96e] text-black text-[10px] font-bold flex items-center justify-center"><?= $cartCount ?></span>
         <?php endif; ?>
       </a>
+      <?php endif; ?>
 
       <!-- User / Login -->
       <?php if($user): ?>
